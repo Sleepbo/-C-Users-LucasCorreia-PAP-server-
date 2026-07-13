@@ -1,36 +1,75 @@
-import sqlite3 from 'sqlite3';
-import { open, Database } from 'sqlite';
-import path from 'path';
+import { Pool } from 'pg';
+import dotenv from 'dotenv';
 
-let db: Database;
+dotenv.config();
+
+let pool: Pool;
+
+// A wrapper object to mimic the sqlite DB API used in index.ts
+const dbWrapper = {
+  async run(sql: string, params: any[] = []) {
+    const pgSql = translateQuery(sql);
+    const res = await pool.query(pgSql, params);
+    return { lastID: null, changes: res.rowCount };
+  },
+  async get(sql: string, params: any[] = []) {
+    const pgSql = translateQuery(sql);
+    const res = await pool.query(pgSql, params);
+    return res.rows[0] || null;
+  },
+  async all(sql: string, params: any[] = []) {
+    const pgSql = translateQuery(sql);
+    const res = await pool.query(pgSql, params);
+    return res.rows;
+  },
+  async exec(sql: string) {
+    await pool.query(sql);
+  }
+};
+
+function translateQuery(sql: string): string {
+  let index = 1;
+  return sql.replace(/\?/g, () => `$${index++}`);
+}
 
 export async function initDb() {
-  db = await open({
-    filename: path.join(__dirname, '../database.sqlite'),
-    driver: sqlite3.Database
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error("DATABASE_URL environment variable is missing!");
+  }
+
+  pool = new Pool({
+    connectionString,
+    ssl: {
+      rejectUnauthorized: false
+    }
   });
 
-  await db.exec(`
+  // Test connection
+  await pool.query('SELECT 1');
+
+  // Create tables in PostgreSQL syntax
+  await dbWrapper.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
-      email TEXT UNIQUE NOT NULL COLLATE NOCASE,
+      email TEXT UNIQUE NOT NULL,
       password TEXT NOT NULL,
       role TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS records (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       patientId TEXT NOT NULL,
       date TEXT NOT NULL,
       painLevel INTEGER NOT NULL,
-      pills TEXT NOT NULL, -- JSON string
+      pills TEXT NOT NULL,
       methods TEXT,
       FOREIGN KEY(patientId) REFERENCES users(id)
     );
 
     CREATE TABLE IF NOT EXISTS pills (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       patientId TEXT NOT NULL,
       name TEXT NOT NULL,
       dosage TEXT,
@@ -40,7 +79,7 @@ export async function initDb() {
     );
 
     CREATE TABLE IF NOT EXISTS share_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       patientId TEXT NOT NULL,
       doctorEmail TEXT NOT NULL,
       sentAt TEXT NOT NULL,
@@ -62,10 +101,10 @@ export async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
   `);
 
-  return db;
+  return dbWrapper;
 }
 
 export function getDb() {
-  if (!db) throw new Error("Database not initialized");
-  return db;
+  if (!pool) throw new Error("Database not initialized");
+  return dbWrapper;
 }
