@@ -65,6 +65,7 @@ export async function initDb() {
       painLevel INTEGER NOT NULL,
       pills TEXT NOT NULL,
       methods TEXT,
+      triggers TEXT,
       FOREIGN KEY(patientId) REFERENCES users(id)
     );
 
@@ -100,6 +101,13 @@ export async function initDb() {
     CREATE INDEX IF NOT EXISTS idx_pills_patient ON pills(patientId);
     CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
   `);
+
+  try {
+    await pool.query('ALTER TABLE records ADD COLUMN IF NOT EXISTS triggers TEXT;');
+    console.log('[PainTrace DB] Migration successful: records.triggers column verified.');
+  } catch (error) {
+    console.error('[PainTrace DB] Migration error: Failed to verify records.triggers column:', error);
+  }
 
   return dbWrapper;
 }

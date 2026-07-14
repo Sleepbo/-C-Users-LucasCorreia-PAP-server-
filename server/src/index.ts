@@ -42,6 +42,9 @@ function generateId() {
 }
 
 // Routes
+app.get('/', (req: Request, res: Response) => {
+  res.send('PainTrace API is active');
+});
 app.post('/api/signup', async (req: Request, res: Response) => {
   const { name, email, password, role, accessCode } = req.body;
 
@@ -86,7 +89,7 @@ app.post('/api/login', async (req: Request, res: Response) => {
 
 // Records API
 app.post('/api/records', authenticateToken, async (req: AuthRequest, res: Response) => {
-  const { patientId, date, painLevel, pills, methods } = req.body;
+  const { patientId, date, painLevel, pills, methods, triggers } = req.body;
   const db = getDb();
 
   // Ensure user only saves their own records (unless it's a doctor, but here patientId should match)
@@ -96,8 +99,8 @@ app.post('/api/records', authenticateToken, async (req: AuthRequest, res: Respon
 
   try {
     await db.run(
-      'INSERT INTO records (patientId, date, painLevel, pills, methods) VALUES (?, ?, ?, ?, ?)',
-      [patientId, date, painLevel, JSON.stringify(pills), methods]
+      'INSERT INTO records (patientId, date, painLevel, pills, methods, triggers) VALUES (?, ?, ?, ?, ?, ?)',
+      [patientId, date, painLevel, JSON.stringify(pills), methods, JSON.stringify(triggers || [])]
     );
     res.status(201).json({ success: true });
   } catch (error) {
@@ -114,7 +117,11 @@ app.get('/api/records/:patientId', authenticateToken, async (req: AuthRequest, r
   }
 
   const records = await db.all('SELECT * FROM records WHERE patientId = ? ORDER BY date DESC', [patientId]);
-  res.json(records.map(r => ({ ...r, pills: JSON.parse(r.pills) })));
+  res.json(records.map(r => ({ 
+    ...r, 
+    pills: JSON.parse(r.pills),
+    triggers: r.triggers ? JSON.parse(r.triggers) : []
+  })));
 });
 
 // Pills API
@@ -152,6 +159,7 @@ app.get('/api/pills/:patientId', authenticateToken, async (req: AuthRequest, res
 // Doctor View: Get all shared records for a patient
 app.get('/api/doctor/patient-stats/:patientId', authenticateToken, async (req: AuthRequest, res: Response) => {
   const { patientId } = req.params;
+  const timeframe = parseInt(req.query.timeframe as string) || 7;
   const db = getDb();
 
   if (req.user.role !== 'doctor') {
@@ -160,7 +168,13 @@ app.get('/api/doctor/patient-stats/:patientId', authenticateToken, async (req: A
 
   try {
     const user = await db.get('SELECT name FROM users WHERE id = ?', [patientId]);
-    const records = await db.all('SELECT date, painLevel, methods FROM records WHERE patientId = ? ORDER BY date ASC LIMIT 7', [patientId]);
+    const records = await db.all(
+      'SELECT date, painLevel, methods FROM records WHERE patientId = ? ORDER BY date DESC LIMIT ?',
+      [patientId, timeframe]
+    );
+    
+    // Sort ascending for chronological chart rendering
+    records.reverse();
     
     res.json({
       patientName: user?.name || 'Paciente Desconhecido',
